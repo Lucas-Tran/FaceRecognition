@@ -9,7 +9,7 @@ EPOCHS = 20
 
 if __name__ == "__main__":
     train_dataset = FaceDataset("train")
-    dev_dataset = FaceDataset("val")
+    dev_dataset = FaceDataset("dev")
 
     train_loader = DataLoader(
         train_dataset,
