@@ -1,9 +1,11 @@
 import random
+import shutil
+import subprocess
 from pathlib import Path
 import torch
 from torch.utils.data import Dataset
+from torchvision.datasets import ImageFolder
 from torchvision.transforms import v2
-from datasets import load_dataset
 from tqdm import tqdm
 from face_model import IMAGENET_MEAN, IMAGENET_STD
 
@@ -27,21 +29,43 @@ IMG_BYTES = 3 * IMG_SIZE * IMG_SIZE
 LABEL_BYTES = 4
 RECORD_BYTES = IMG_BYTES + LABEL_BYTES
 
+DIGIFACE_URLS = [
+    "https://zenodo.org",
+    "https://zenodo.org",
+]
+
 class FaceDataset(Dataset):
     def __init__(self, split):
         self.bin_path = Path(f"/content/data_{split}.bin")
         if not self.bin_path.exists():
-            dataset = load_dataset("RichardErkhov/VGGFace2", split=split)
+            raw_dir = Path("/content/digiface_raw")
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            for url in DIGIFACE_URLS:
+                zip_path = raw_dir / url.split("/")[-1]
+                subprocess.run(["wget", "-q", "--show-progress", url, "-O", str(zip_path)], check=True)
+                subprocess.run(["unzip", "-q", str(zip_path), "-d", str(raw_dir)], check=True)
+                zip_path.unlink()
+
+            full_ds = ImageFolder(str(raw_dir))
+            # Split by identity (classes 0..3599 -> train, 3600..3999 -> val)
+            num_classes = len(full_ds.classes)
+            val_cutoff = int(num_classes * 0.9)
+
             with open(self.bin_path, "wb") as f:
-                for i in tqdm(range(len(dataset))):
-                    f.write(transform(dataset[i]["image"].convert("RGB")).numpy().tobytes())
-                    f.write(int(dataset[i]["label"]).to_bytes(LABEL_BYTES, "little", signed=True))
+                for img, label in tqdm(full_ds, desc=f"Building {split}.bin"):
+                    is_train_label = label < val_cutoff
+                    if (split == "train" and is_train_label) or (split == "dev" and not is_train_label):
+                        img_bytes = transform(img.convert("RGB")).numpy().tobytes()
+                        label_bytes = int(label).to_bytes(LABEL_BYTES, "little", signed=True)
+                        f.write(img_bytes + label_bytes)
+
+            if split == "dev":
+                shutil.rmtree(raw_dir, ignore_errors=True)
 
         self.num_samples = self.bin_path.stat().st_size // RECORD_BYTES
         self.split = split
         self.stream = None
 
-        # 1. Read all 4-byte labels once at startup (skips image bytes, takes <1 second)
         self.labels = []
         self.labels_to_indices = {}
         with open(self.bin_path, "rb") as f:
