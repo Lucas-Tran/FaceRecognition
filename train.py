@@ -54,34 +54,14 @@ if __name__ == "__main__":
         optimizer=optimizer,
     )
     min_cost = float("inf")
-    for epoch in range(EPOCHS):
-        model.train()
-        total_train_cost = torch.tensor(0.0, device="cuda")
-        for anchor, positive, negative in train_loader:
-            anchor = aug(anchor.to("cuda"))
-            positive = aug(positive.to("cuda"))
-            negative = aug(negative.to("cuda"))
-
-            with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-                anchor_embedding = model(anchor)
-                positive_embedding = model(positive)
-                negative_embedding = model(negative)
-
-            cost = cost_fn(anchor_embedding, positive_embedding, negative_embedding)
-
-            optimizer.zero_grad()
-            cost.backward()
-            optimizer.step()
-            total_train_cost += cost.detach()
-        scheduler.step()
-
-        model.eval()
-        total_dev_cost = torch.tensor(0.0, device="cuda")
-        with torch.no_grad():
-            for anchor, positive, negative in dev_loader:
-                anchor = anchor.to("cuda")
-                positive = positive.to("cuda")
-                negative = negative.to("cuda")
+    try:
+        for epoch in range(EPOCHS):
+            model.train()
+            total_train_cost = torch.tensor(0.0, device="cuda")
+            for anchor, positive, negative in train_loader:
+                anchor = aug(anchor.to("cuda"))
+                positive = aug(positive.to("cuda"))
+                negative = aug(negative.to("cuda"))
 
                 with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                     anchor_embedding = model(anchor)
@@ -89,11 +69,34 @@ if __name__ == "__main__":
                     negative_embedding = model(negative)
 
                 cost = cost_fn(anchor_embedding, positive_embedding, negative_embedding)
-                total_dev_cost += cost.detach()
 
-        avg_train = total_train_cost.item() / len(train_loader)
-        avg_dev = total_dev_cost.item() / len(dev_loader)
-        if avg_dev < min_cost:
-            min_cost = avg_dev
-            torch.save(model.state_dict(), "face_model.pth")
-        print(f"Epoch {epoch}: Train cost {avg_train:.4f}, Dev cost {avg_dev:.4f}")
+                optimizer.zero_grad()
+                cost.backward()
+                optimizer.step()
+                total_train_cost += cost.detach()
+            scheduler.step()
+
+            model.eval()
+            total_dev_cost = torch.tensor(0.0, device="cuda")
+            with torch.no_grad():
+                for anchor, positive, negative in dev_loader:
+                    anchor = anchor.to("cuda")
+                    positive = positive.to("cuda")
+                    negative = negative.to("cuda")
+
+                    with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+                        anchor_embedding = model(anchor)
+                        positive_embedding = model(positive)
+                        negative_embedding = model(negative)
+
+                    cost = cost_fn(anchor_embedding, positive_embedding, negative_embedding)
+                    total_dev_cost += cost.detach()
+
+            avg_train = total_train_cost.item() / len(train_loader)
+            avg_dev = total_dev_cost.item() / len(dev_loader)
+            if avg_dev < min_cost:
+                min_cost = avg_dev
+                torch.save(model.state_dict(), "face_model.pth")
+            print(f"Epoch {epoch}: Train cost {avg_train:.4f}, Dev cost {avg_dev:.4f}")
+    except KeyboardInterrupt:
+        print("Training interrupted")
