@@ -3,12 +3,11 @@ from pathlib import Path
 import torch
 from torch.utils.data import Dataset
 from torchvision.transforms import v2
-from tqdm import tqdm
 from datasets import load_dataset
+from tqdm import tqdm
 from face_model import IMAGENET_MEAN, IMAGENET_STD
 
 IMG_SIZE = 224
-HF_DATASET_ID = "lhx05/agedb-224-by-identity"  # Swap to "lhx05/WebFace224" for larger scale
 
 transform = v2.Compose([
     v2.Resize((IMG_SIZE, IMG_SIZE), antialias=True),
@@ -33,30 +32,27 @@ class FaceDataset(Dataset):
     def __init__(self, split):
         self.bin_path = Path(f"/content/data_{split}.bin")
         if not self.bin_path.exists():
-            full_ds = load_dataset(HF_DATASET_ID, split="train")
+            dataset = load_dataset("lhx05/agedb-224-by-identity", split="train")
 
-            # Automatically detect image and label column names
-            img_col = "image" if "image" in full_ds.column_names else full_ds.column_names[0]
-            label_col = "label" if "label" in full_ds.column_names else full_ds.column_names[1]
-
-            # Map string or non-contiguous labels to contiguous integers 0..N-1
-            unique_labels = sorted(set(full_ds[label_col]))
-            label_to_id = {lbl: i for i, lbl in enumerate(unique_labels)}
+            # Split identities 90/10 so train and dev have unseen people
+            unique_labels = sorted(set(dataset["label"]))
             val_cutoff = int(len(unique_labels) * 0.9)
 
             with open(self.bin_path, "wb") as f:
-                for item in tqdm(full_ds, desc=f"Building {split}.bin"):
-                    label = label_to_id[item[label_col]]
-                    is_train_label = label < val_cutoff
-                    if (split == "train" and is_train_label) or (split == "dev" and not is_train_label):
-                        img_bytes = transform(item[img_col].convert("RGB")).numpy().tobytes()
-                        label_bytes = int(label).to_bytes(LABEL_BYTES, "little", signed=True)
-                        f.write(img_bytes + label_bytes)
+                for item in tqdm(dataset, desc=f"Building {split}.bin"):
+                    if item["image"] is None:
+                        continue
+                    label = int(item["label"])
+                    is_train = label < val_cutoff
+                    if (split == "train" and is_train) or (split == "dev" and not is_train):
+                        f.write(transform(item["image"].convert("RGB")).numpy().tobytes())
+                        f.write(label.to_bytes(LABEL_BYTES, "little", signed=True))
 
         self.num_samples = self.bin_path.stat().st_size // RECORD_BYTES
         self.split = split
         self.stream = None
 
+        # 1. Read all 4-byte labels once at startup (skips image bytes, takes <1 second)
         self.labels = []
         self.labels_to_indices = {}
         with open(self.bin_path, "rb") as f:
