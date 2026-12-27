@@ -34,8 +34,8 @@ class FaceDataset(Dataset):
         if not self.bin_path.exists():
             dataset = load_dataset("lhx05/agedb-224-by-identity", split="train")
 
-            # Extract identity folder name from '__key__' (e.g., "identity_id/img_name" -> "identity_id")
-            raw_identities = [k.split("/")[0] if "/" in k else k.rsplit("_", 1)[0] for k in dataset["__key__"]]
+            # Extract identity folder name from '__key__' (index 1: 'id_0000_MariaCallas')
+            raw_identities = [k.split("/")[1] for k in dataset["__key__"]]
             unique_labels = sorted(set(raw_identities))
             label_to_id = {lbl: i for i, lbl in enumerate(unique_labels)}
             val_cutoff = int(len(unique_labels) * 0.9)
@@ -44,7 +44,7 @@ class FaceDataset(Dataset):
                 for item in tqdm(dataset, desc=f"Building {split}.bin"):
                     if item["jpg"] is None:
                         continue
-                    raw_id = item["__key__"].split("/")[0] if "/" in item["__key__"] else item["__key__"].rsplit("_", 1)[0]
+                    raw_id = item["__key__"].split("/")[1]
                     label = label_to_id[raw_id]
                     is_train = label < val_cutoff
                     if (split == "train" and is_train) or (split == "dev" and not is_train):
