@@ -1,15 +1,14 @@
 import random
-import shutil
-import subprocess
 from pathlib import Path
 import torch
 from torch.utils.data import Dataset
-from torchvision.datasets import ImageFolder
 from torchvision.transforms import v2
 from tqdm import tqdm
+from datasets import load_dataset
 from face_model import IMAGENET_MEAN, IMAGENET_STD
 
 IMG_SIZE = 224
+HF_DATASET_ID = "lhx05/agedb-224-by-identity"  # Swap to "lhx05/WebFace224" for larger scale
 
 transform = v2.Compose([
     v2.Resize((IMG_SIZE, IMG_SIZE), antialias=True),
@@ -29,38 +28,30 @@ IMG_BYTES = 3 * IMG_SIZE * IMG_SIZE
 LABEL_BYTES = 4
 RECORD_BYTES = IMG_BYTES + LABEL_BYTES
 
-DIGIFACE_URLS = [
-    "https://zenodo.org",
-    "https://zenodo.org",
-]
 
 class FaceDataset(Dataset):
     def __init__(self, split):
         self.bin_path = Path(f"/content/data_{split}.bin")
         if not self.bin_path.exists():
-            raw_dir = Path("/content/digiface_raw")
-            raw_dir.mkdir(parents=True, exist_ok=True)
-            for url in DIGIFACE_URLS:
-                zip_path = raw_dir / url.split("/")[-1]
-                subprocess.run(["wget", "-q", "--show-progress", url, "-O", str(zip_path)], check=True)
-                subprocess.run(["unzip", "-q", str(zip_path), "-d", str(raw_dir)], check=True)
-                zip_path.unlink()
+            full_ds = load_dataset(HF_DATASET_ID, split="train")
 
-            full_ds = ImageFolder(str(raw_dir))
-            # Split by identity (classes 0..3599 -> train, 3600..3999 -> val)
-            num_classes = len(full_ds.classes)
-            val_cutoff = int(num_classes * 0.9)
+            # Automatically detect image and label column names
+            img_col = "image" if "image" in full_ds.column_names else full_ds.column_names[0]
+            label_col = "label" if "label" in full_ds.column_names else full_ds.column_names[1]
+
+            # Map string or non-contiguous labels to contiguous integers 0..N-1
+            unique_labels = sorted(set(full_ds[label_col]))
+            label_to_id = {lbl: i for i, lbl in enumerate(unique_labels)}
+            val_cutoff = int(len(unique_labels) * 0.9)
 
             with open(self.bin_path, "wb") as f:
-                for img, label in tqdm(full_ds, desc=f"Building {split}.bin"):
+                for item in tqdm(full_ds, desc=f"Building {split}.bin"):
+                    label = label_to_id[item[label_col]]
                     is_train_label = label < val_cutoff
                     if (split == "train" and is_train_label) or (split == "dev" and not is_train_label):
-                        img_bytes = transform(img.convert("RGB")).numpy().tobytes()
+                        img_bytes = transform(item[img_col].convert("RGB")).numpy().tobytes()
                         label_bytes = int(label).to_bytes(LABEL_BYTES, "little", signed=True)
                         f.write(img_bytes + label_bytes)
-
-            if split == "dev":
-                shutil.rmtree(raw_dir, ignore_errors=True)
 
         self.num_samples = self.bin_path.stat().st_size // RECORD_BYTES
         self.split = split
