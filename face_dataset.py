@@ -34,25 +34,27 @@ class FaceDataset(Dataset):
         if not self.bin_path.exists():
             dataset = load_dataset("lhx05/agedb-224-by-identity", split="train")
 
-            # Split identities 90/10 so train and dev have unseen people
-            unique_labels = sorted(set(dataset["label"]))
+            # Extract identity folder name from '__key__' (e.g., "identity_id/img_name" -> "identity_id")
+            raw_identities = [k.split("/")[0] if "/" in k else k.rsplit("_", 1)[0] for k in dataset["__key__"]]
+            unique_labels = sorted(set(raw_identities))
+            label_to_id = {lbl: i for i, lbl in enumerate(unique_labels)}
             val_cutoff = int(len(unique_labels) * 0.9)
 
             with open(self.bin_path, "wb") as f:
                 for item in tqdm(dataset, desc=f"Building {split}.bin"):
-                    if item["image"] is None:
+                    if item["jpg"] is None:
                         continue
-                    label = int(item["label"])
+                    raw_id = item["__key__"].split("/")[0] if "/" in item["__key__"] else item["__key__"].rsplit("_", 1)[0]
+                    label = label_to_id[raw_id]
                     is_train = label < val_cutoff
                     if (split == "train" and is_train) or (split == "dev" and not is_train):
-                        f.write(transform(item["image"].convert("RGB")).numpy().tobytes())
+                        f.write(transform(item["jpg"].convert("RGB")).numpy().tobytes())
                         f.write(label.to_bytes(LABEL_BYTES, "little", signed=True))
 
         self.num_samples = self.bin_path.stat().st_size // RECORD_BYTES
         self.split = split
         self.stream = None
 
-        # 1. Read all 4-byte labels once at startup (skips image bytes, takes <1 second)
         self.labels = []
         self.labels_to_indices = {}
         with open(self.bin_path, "rb") as f:
